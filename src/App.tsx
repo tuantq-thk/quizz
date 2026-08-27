@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowRight, Check, Clock3, Copy, Crown, Gamepad2, LogOut, Medal, Play, RefreshCw, Sparkles, Trophy, Users, X, Zap } from "lucide-react";
+import type { Session } from "@supabase/supabase-js";
+import { ArrowRight, BarChart3, Check, Clock3, Copy, Crown, Gamepad2, Github, History as HistoryIcon, LayoutDashboard, LogIn, LogOut, Medal, Play, RefreshCw, Shuffle, Sparkles, Trophy, Users, X, Zap } from "lucide-react";
 import { ensureAnonymousSession, supabase } from "./lib/supabase";
 import type { Snapshot } from "./types";
+import { loadCatalog, type Catalog } from "./lib/admin";
+import AdminPanel from "./components/AdminPanel";
+import { AnalyticsPanel, HistoryPanel } from "./components/Insights";
 
-type Screen = "home" | "room";
+type Screen = "home" | "room" | "admin" | "history" | "analytics";
 const cleanCode = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
 const remainingSeconds = (endsAt: string | null) => endsAt ? Math.max(0, Math.ceil((new Date(endsAt).getTime() - Date.now()) / 1000)) : 0;
 
@@ -17,6 +21,16 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [session, setSession] = useState<Session|null>(null);
+  const [catalog, setCatalog] = useState<Catalog>({categories:[],questions:[],quiz_sets:[]});
+  const [quizSetId, setQuizSetId] = useState("");
+  const [level, setLevel] = useState("Tất cả");
+  const [questionCount, setQuestionCount] = useState(6);
+  const [randomQuestions, setRandomQuestions] = useState(true);
+  const [notice, setNotice] = useState("");
+
+  const hostAccount = Boolean(session?.user && !session.user.is_anonymous);
+  const reloadCatalog = useCallback(async()=>{const next=await loadCatalog();setCatalog(next);setQuizSetId(current=>current||next.quiz_sets[0]?.id||"")},[]);
 
   const refresh = useCallback(async (roomCode = code) => {
     if (!roomCode) return;
@@ -29,10 +43,12 @@ export default function App() {
   }, [code]);
 
   useEffect(() => {
-    ensureAnonymousSession().catch(err => setError(err.message));
+    ensureAnonymousSession().then(active=>{setSession(active);void reloadCatalog()}).catch(err => setError(err.message));
+    const {data}=supabase.auth.onAuthStateChange((_event,next)=>{setSession(next);if(next)void reloadCatalog()});
     const urlCode = cleanCode(new URLSearchParams(location.search).get("room") ?? "");
     if (urlCode) setCode(urlCode);
-  }, []);
+    return()=>data.subscription.unsubscribe();
+  }, [reloadCatalog]);
 
   useEffect(() => {
     if (!snapshot?.room_id) return;
@@ -74,7 +90,7 @@ export default function App() {
   function createRoom() {
     void run(async () => {
       if (!name.trim()) throw new Error("Hãy nhập tên host");
-      const { data, error } = await supabase.rpc("create_room", { p_host_name: name.trim() });
+      const { data, error } = await supabase.rpc("create_room", { p_host_name: name.trim(),p_quiz_set_id:quizSetId||null,p_level:level,p_question_count:questionCount,p_random:randomQuestions });
       if (error) throw error;
       const newCode = String(data);
       setCode(newCode); localStorage.setItem("quiz-player-name", name.trim());
@@ -95,14 +111,19 @@ export default function App() {
 
   function leave() { setScreen("home"); setSnapshot(null); setCode(""); history.replaceState({}, "", location.pathname); }
   async function copyInvite() { await navigator.clipboard.writeText(`${location.origin}${location.pathname}?room=${code}`); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+  async function login(provider:"google"|"github"){const {error}=await supabase.auth.signInWithOAuth({provider,options:{redirectTo:location.origin+location.pathname}});if(error)setError(error.message)}
+  async function logout(){await supabase.auth.signOut();const active=await ensureAnonymousSession();setSession(active);setScreen("home")}
+  function notify(message:string){setNotice(message);window.setTimeout(()=>setNotice(""),3500)}
 
-  const me = useMemo(() => snapshot?.players.find(player => player.id === (snapshot as Snapshot & { current_player_id?: string })?.current_player_id), [snapshot]);
+  const me = useMemo(() => snapshot?.players.find(player => player.id === snapshot.current_player_id), [snapshot]);
+
+  if(screen==="admin"||screen==="history"||screen==="analytics")return <main className="dashboard-shell"><AppHeader screen={screen} navigate={setScreen} hostAccount={hostAccount} email={session?.user.email} login={login} logout={logout}/><div className="dashboard-content">{!hostAccount?<AuthGate login={login}/>:screen==="admin"?<AdminPanel catalog={catalog} reload={reloadCatalog} notify={notify}/>:screen==="history"?<HistoryPanel notify={notify}/>:<AnalyticsPanel notify={notify}/>}</div>{notice&&<div className="toast"><Check/> {notice}</div>}</main>;
 
   if (screen === "home") return <main className="home-shell">
-    <header className="topbar"><Brand/><span className="status"><i/> Realtime ready</span></header>
+    <AppHeader screen={screen} navigate={setScreen} hostAccount={hostAccount} email={session?.user.email} login={login} logout={logout}/>
     <section className="home-grid">
-      <div className="hero"><span className="eyebrow"><Sparkles/> Team learning, but make it fun</span><h1>Kiến thức kỹ thuật.<br/><em>Thi đấu realtime.</em></h1><p>Host mở phòng, cả team join bằng mã. Mọi người nhận cùng câu hỏi, cùng đồng hồ và thấy bảng điểm thay đổi ngay sau mỗi lượt.</p><div className="feature-row"><span><Clock3/> Đồng bộ giờ server</span><span><Users/> Nhiều thiết bị</span><span><Trophy/> Xếp hạng trực tiếp</span></div></div>
-      <div className="entry-card"><div className="entry-head"><span><Gamepad2/></span><div><h2>Vào đấu trường</h2><p>Tạo phiên mới hoặc tham gia bằng mã phòng</p></div></div><label>TÊN HIỂN THỊ<input value={name} onChange={e=>setName(e.target.value)} placeholder="Ví dụ: Tuấn" maxLength={24}/></label><label>MÃ PHÒNG<input className="code-input" value={code} onChange={e=>setCode(cleanCode(e.target.value))} placeholder="ABC123" maxLength={6}/></label>{error&&<p className="error"><X/> {error}</p>}<button className="primary" disabled={busy} onClick={joinRoom}>{busy?<RefreshCw className="spin"/>:<Zap/>} Tham gia phòng <ArrowRight/></button><div className="or"><span/>hoặc<span/></div><button className="secondary" disabled={busy} onClick={createRoom}><Crown/> Tạo phòng với tư cách host</button><small>Không cần đăng ký tài khoản. Danh tính ẩn danh được giữ trên thiết bị.</small></div>
+      <div className="hero"><span className="eyebrow"><Sparkles/> Kỹ thuật thật · Cạnh tranh vui · Không học vẹt</span><h1>Team giỏi lên.<br/><em>Deploy đỡ run.</em></h1><p>Biến Git, React, PHP, Laravel và những pha production “khó quên” thành trận quiz realtime. Sai ở đây để đừng sai lúc 5 giờ chiều thứ Sáu.</p><div className="feature-row"><span><Clock3/> Đồng bộ giờ server</span><span><Users/> Join đa thiết bị</span><span><Trophy/> Xếp hạng trực tiếp</span></div></div>
+      <div className="entry-card"><div className="entry-head"><span><Gamepad2/></span><div><h2>Bắt đầu một trận “đấu trí”</h2><p>Join nhanh hoặc tự tay mở phòng cho team</p></div></div><label>TÊN HIỂN THỊ<input value={name} onChange={e=>setName(e.target.value)} placeholder="Tên mà đồng đội nhận ra" maxLength={24}/></label><div className="join-row"><label>MÃ PHÒNG<input className="code-input" value={code} onChange={e=>setCode(cleanCode(e.target.value))} placeholder="ABC123" maxLength={6}/></label><button className="primary" disabled={busy} onClick={joinRoom}>{busy?<RefreshCw className="spin"/>:<Zap/>} Join ngay</button></div><div className="or"><span/>TẠO PHÒNG MỚI<span/></div><div className="create-settings"><label>BỘ ĐỀ<select value={quizSetId} onChange={e=>setQuizSetId(e.target.value)}>{catalog.quiz_sets.map(set=><option key={set.id} value={set.id}>{set.title} · {set.question_ids.length} câu</option>)}</select></label><div className="setting-row"><label>LEVEL<select value={level} onChange={e=>setLevel(e.target.value)}><option>Tất cả</option><option>Cơ bản</option><option>Trung bình</option><option>Nâng cao</option></select></label><label>SỐ CÂU<input type="number" min="1" max="100" value={questionCount} onChange={e=>setQuestionCount(Number(e.target.value))}/></label></div><label className="shuffle-setting"><input type="checkbox" checked={randomQuestions} onChange={e=>setRandomQuestions(e.target.checked)}/><Shuffle/> Trộn câu hỏi — để không ai học thuộc vị trí</label></div>{error&&<p className="error"><X/> {error}</p>}<button className="secondary create-button" disabled={busy||!quizSetId} onClick={createRoom}><Crown/> Mở phòng & triệu tập đồng đội <ArrowRight/></button><small>Người chơi không cần tài khoản. Host đăng nhập để quản lý nội dung, lịch sử và analytics.</small></div>
     </section>
   </main>;
 
@@ -133,4 +154,8 @@ export default function App() {
   </main>;
 }
 
-function Brand(){return <div className="brand"><span><Zap fill="currentColor"/></span><b>QUIZ <em>ARENA</em></b></div>}
+function Brand(){return <div className="brand"><span><Zap fill="currentColor"/></span><b>TECH <em>TRIALS</em><small>TEAM ENGINEERING QUIZ</small></b></div>}
+
+function AppHeader({screen,navigate,hostAccount,email,login,logout}:{screen:Screen;navigate:(screen:Screen)=>void;hostAccount:boolean;email?:string;login:(provider:"google"|"github")=>Promise<void>;logout:()=>Promise<void>}){return <header className="topbar app-header"><button className="brand-button" onClick={()=>navigate("home")}><Brand/></button><nav><button className={screen==="home"?"active":""} onClick={()=>navigate("home")}><Gamepad2/> Chơi</button><button className={screen==="admin"?"active":""} onClick={()=>navigate("admin")}><LayoutDashboard/> Quản trị</button><button className={screen==="history"?"active":""} onClick={()=>navigate("history")}><HistoryIcon/> Lịch sử</button><button className={screen==="analytics"?"active":""} onClick={()=>navigate("analytics")}><BarChart3/> Analytics</button></nav><div className="auth-actions">{hostAccount?<><span>{email?.split("@")[0]}</span><button onClick={()=>void logout()}><LogOut/> Đăng xuất</button></>:<><button onClick={()=>void login("google")}><LogIn/> Google</button><button className="github-login" onClick={()=>void login("github")}><Github/> GitHub</button></>}</div></header>}
+
+function AuthGate({login}:{login:(provider:"google"|"github")=>Promise<void>}){return <section className="auth-gate"><div><Crown/></div><span>HOST ZONE</span><h1>Đăng nhập để cầm trịch</h1><p>Người chơi vẫn join ẩn danh. Chỉ host cần tài khoản để quản lý bộ đề, xem lịch sử và đọc vị điểm yếu của team.</p><button className="primary" onClick={()=>void login("google")}><LogIn/> Tiếp tục với Google</button><button className="secondary" onClick={()=>void login("github")}><Github/> Tiếp tục với GitHub</button></section>}

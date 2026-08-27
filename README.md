@@ -1,6 +1,8 @@
-# Team Quiz Arena
+# Tech Trials — Team Engineering Quiz
 
-Ứng dụng quiz kỹ thuật realtime dành cho team. Host tạo phòng, thành viên join bằng mã hoặc link; mọi thiết bị nhận cùng câu hỏi, countdown dựa trên timestamp của server và bảng xếp hạng cập nhật trực tiếp.
+> **Sai ở đây để đừng sai lúc deploy.**
+
+Nền tảng quiz kỹ thuật realtime dành cho team engineering. Host tạo phòng, thành viên join bằng mã hoặc link; mọi thiết bị nhận cùng câu hỏi, countdown dựa trên timestamp của server và bảng xếp hạng cập nhật trực tiếp.
 
 ## Tính năng
 
@@ -13,6 +15,11 @@
 - Bảng điểm, số câu đúng và thứ hạng cập nhật realtime.
 - Giao diện responsive cho desktop, tablet và điện thoại.
 - Row Level Security giới hạn dữ liệu theo thành viên trong phòng.
+- Trang quản trị CRUD danh mục, câu hỏi và bộ đề.
+- Chọn bộ đề, level, số câu và trộn câu khi tạo phiên.
+- Google/GitHub OAuth dành cho host.
+- CSV import/export ngân hàng câu hỏi.
+- Lịch sử phiên và analytics: câu khó, độ chính xác, tốc độ, tiến bộ theo tuần.
 
 ## Kiến trúc
 
@@ -33,7 +40,25 @@ Vercel chỉ phục vụ frontend tĩnh. Toàn bộ state quan trọng được 
 2. Vào **Authentication → Providers → Anonymous Sign-Ins** và bật anonymous sign-in.
 3. Mở **SQL Editor**.
 4. Dán và chạy toàn bộ file [`supabase/schema.sql`](supabase/schema.sql).
-5. Vào **Project Settings → API**, lấy Project URL và publishable/anon key.
+5. Chạy tiếp [`supabase/migrations/002_expand_platform.sql`](supabase/migrations/002_expand_platform.sql).
+6. Vào **Project Settings → API**, lấy Project URL và publishable/anon key.
+
+Nếu bạn đã cài V1 và gặp lỗi `gen_random_bytes(integer) does not exist`, chỉ cần chạy migration `002_expand_platform.sql`. Migration thay hàm sinh mã phòng bằng cơ chế không phụ thuộc schema của `pgcrypto`.
+
+Nếu cần sửa lỗi tạo phòng ngay trước khi nâng cấp toàn bộ, chạy riêng [`supabase/HOTFIX_42883.sql`](supabase/HOTFIX_42883.sql).
+
+## Cấu hình đăng nhập Google và GitHub
+
+1. Supabase → **Authentication → URL Configuration**:
+   - Site URL: domain Vercel production.
+   - Redirect URLs: thêm `http://localhost:5173/**` và `https://YOUR_DOMAIN.vercel.app/**`.
+2. **Authentication → Providers**:
+   - Bật Google và nhập OAuth Client ID/Secret.
+   - Bật GitHub và nhập OAuth App Client ID/Secret.
+3. Callback URL dùng URL Supabase hiển thị trong từng provider, thường có dạng:
+   `https://YOUR_PROJECT.supabase.co/auth/v1/callback`.
+
+Người chơi thường vẫn dùng Anonymous Auth. Google/GitHub chỉ bắt buộc khi truy cập Quản trị, Lịch sử và Analytics.
 
 Không đưa `service_role` key vào frontend hoặc Vercel. App chỉ cần publishable/anon key; quyền thật được bảo vệ bằng Auth, RLS và các RPC.
 
@@ -122,10 +147,11 @@ npm test
 npm run build
 ```
 
-## Mở rộng tiếp theo
+## Định dạng CSV
 
-- Trang quản trị CRUD danh mục, câu hỏi và bộ đề.
-- Chọn bộ đề, level, số câu và random câu khi tạo phòng.
-- Đăng nhập Google/GitHub cho host và lịch sử các phiên.
-- CSV import/export câu hỏi.
-- Team analytics: câu hay sai, thời gian trung bình, tiến bộ theo tuần.
+```csv
+category,question,level,time_seconds,answer_a,answer_b,answer_c,answer_d,correct_answer,explanation
+Git,Lệnh nào giữ thay đổi ở staging?,Trung bình,20,git reset --soft HEAD~1,git reset --hard HEAD~1,git revert HEAD,git restore .,A,reset --soft chỉ di chuyển HEAD.
+```
+
+`correct_answer` nhận `A`, `B`, `C` hoặc `D`. Có thể export file mẫu trực tiếp từ trang Quản trị rồi chỉnh sửa và import lại.

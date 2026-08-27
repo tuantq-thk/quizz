@@ -73,7 +73,8 @@ as $$
 declare result text;
 begin
   loop
-    result := upper(substr(encode(gen_random_bytes(6),'hex'),1,6));
+    -- Không phụ thuộc vị trí schema của pgcrypto trên từng Supabase project.
+    result := upper(substr(md5(random()::text || clock_timestamp()::text),1,6));
     exit when not exists(select 1 from rooms where code=result);
   end loop;
   return result;
